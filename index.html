@@ -35,7 +35,7 @@
 <body>
 <div id="wrap">
   <main id="stage">
-    <canvas id="game" role="img" aria-label="노을 진 도시에서 떨어지는 일거리를 피하는 게임"></canvas>
+    <canvas id="game" role="img" aria-label="노을 진 도시에서 고양이가 떨어지는 일거리를 피하고 커피를 먹는 게임"></canvas>
     <button id="btn" type="button">퇴근하기</button>
     <p id="say" aria-live="polite"></p>
   </main>
@@ -54,6 +54,8 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 const FONT = 'ui-rounded, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif';
 const INK = '#46305f', CREAM = '#fff6e6';
+const FUR = '#f6a04d', STRIPE = '#d9772f', GOLD = '#ffd544';
+const BOOST = 3;            // 커피 무적 시간(초)
 const W = 400;              // 게임 속 가로 길이는 늘 400
 let H = 800, U = 1, ratio = 1, safeTop = 0, groundY = 690;
 let ctx = canvas.getContext('2d');
@@ -65,6 +67,7 @@ let mode = 'ready';         // ready | play | pause | hit | over
 let clock = 0, time = 0, hitTime = 0;
 let px = W / 2, lastPx = px, lean = 0, step = 0;
 let items = [], sparks = [], untilNext = 0, lastX = W / 2;
+let boost = 0, nextCoffee = 0;
 let score = 0, record = false, best = 0;
 try { best = Number(localStorage.getItem('yageun-best')) || 0; } catch (e) {}
 const keys = { left: false, right: false };
@@ -74,6 +77,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rand = (a, b) => a + Math.random() * (b - a);
 
 /* ---------- 그리기 도우미 ---------- */
+let edgeColor = CREAM;
 let sticker = false;        // true면 크림색 스티커 테두리만 그린다
 
 function rr(x, y, w, h, r) {
@@ -87,7 +91,7 @@ function rr(x, y, w, h, r) {
 }
 function finish(color) {
   if (sticker) {
-    ctx.strokeStyle = CREAM; ctx.lineWidth = 8; ctx.lineJoin = 'round'; ctx.stroke();
+    ctx.strokeStyle = edgeColor; ctx.lineWidth = 8; ctx.lineJoin = 'round'; ctx.stroke();
   } else { ctx.fillStyle = color; ctx.fill(); }
 }
 function box(color, x, y, w, h, r) { ctx.beginPath(); rr(x, y, w, h, r); finish(color); }
@@ -102,7 +106,8 @@ function line(color, width, ...p) {
   for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
   ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = ctx.lineJoin = 'round'; ctx.stroke();
 }
-function asSticker(draw) {
+function asSticker(draw, edge = CREAM) {
+  edgeColor = edge;
   sticker = true; draw();
   sticker = false; draw();
 }
@@ -194,15 +199,26 @@ function bus() {
   for (const w of [30, 108]) { oval('#33264c', x + w, y - 3, 11); oval('#cfc4e0', x + w, y - 3, 4.5); }
 }
 
-/* ---------- 주인공 ---------- */
+/* ---------- 주인공: 양복 입은 고양이 ---------- */
 function worker(hurt) {
   const swing = Math.sin(step), lift = Math.abs(Math.cos(step)) * 2.5;
-  const danger = !hurt && items.some(i => Math.abs(i.x - px) < 62 && i.y > groundY - 270 && i.y < groundY - 50);
+  const danger = !hurt && boost <= 0 && items.some(i => i.kind !== 'coffee' && Math.abs(i.x - px) < 62 && i.y > groundY - 270 && i.y < groundY - 50);
   ctx.save();
   ctx.translate(px, groundY);
   oval('rgba(70,35,80,.28)', 0, 3, 34, 8);
+  // 커피 기운: 줄어드는 고리가 남은 시간, 끝나기 직전에는 깜빡인다
+  const glow = boost > 0 && (boost > 0.8 || Math.sin(boost * 32) > 0);
+  if (boost > 0) {
+    oval('rgba(255,226,120,.32)', 0, -58, 70);
+    ctx.beginPath(); ctx.arc(0, -58, 70, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * boost / BOOST);
+    ctx.strokeStyle = glow ? GOLD : CREAM; ctx.lineWidth = 7; ctx.lineCap = 'round'; ctx.stroke();
+  }
   ctx.rotate(hurt ? Math.sin(hitTime * 22) * 0.1 * Math.max(0, 1 - hitTime) : lean);
   asSticker(() => {
+    // 꼬리
+    ctx.beginPath(); ctx.moveTo(-10, -20);
+    ctx.bezierCurveTo(-34, -8, -50, -22, -43 + swing * 5, -48);
+    ctx.strokeStyle = sticker ? edgeColor : FUR; ctx.lineWidth = sticker ? 19 : 11; ctx.lineCap = 'round'; ctx.stroke();
     // 다리와 신발
     for (const s of [-1, 1]) {
       const up = Math.max(0, swing * s) * 7;
@@ -217,7 +233,7 @@ function worker(hurt) {
     if (!sticker) box('#ffd544', -3, 27, 8, 7, 2.5);
     ctx.restore();
     ctx.save(); ctx.translate(-23, -40); ctx.rotate(0.25 + swing * 0.3);
-    box('#4766b5', -7, -4, 13, 25, 6.5); oval('#ffd6b3', 0, 22, 6.5);
+    box('#4766b5', -7, -4, 13, 25, 6.5); oval(FUR, 0, 22, 6.5);
     ctx.restore();
     box('#4f72c7', -23, -53, 46, 39, 15);
     if (!sticker) {
@@ -226,14 +242,18 @@ function worker(hurt) {
       poly('#f2545b', -4, 0, 4, 0, 6, 20, 0, 27, -6, 20); ctx.restore();
     }
     // 머리
-    oval('#ffd6b3', -31, -74, 7, 8); oval('#ffd6b3', 31, -74, 7, 8);
-    oval('#4b2d3d', 6, -107, 9, 7);
-    box('#ffd6b3', -32, -106, 64, 56, 27);
+    for (const s of [-1, 1]) {
+      const ear = [s * 28, -86, s * 27, -119, s * 7, -102];
+      poly(FUR, ...ear);
+      if (!sticker) { line(FUR, 6, ...ear); poly('#ffb9a8', s * 24, -98, s * 24, -113, s * 14, -104); }
+    }
+    box(FUR, -34, -106, 68, 56, 27);
     if (!sticker) {
-      ctx.save(); ctx.beginPath(); rr(-32, -106, 64, 56, 27); ctx.clip();
-      oval('#4b2d3d', -14, -104, 30, 19); oval('#4b2d3d', 20, -105, 22, 17); ctx.restore();
+      line(STRIPE, 5, 0, -103, 0, -92); line(STRIPE, 5, -10, -102, -9, -95); line(STRIPE, 5, 10, -102, 9, -95);
       const look = clamp(lean * 22, -4, 4);
       oval('rgba(255,115,105,.5)', -20 + look, -64, 6, 4); oval('rgba(255,115,105,.5)', 20 + look, -64, 6, 4);
+      oval('#fff1dc', look, -61, 15, 9.5);
+      for (const s of [-1, 1]) { line(INK, 2.2, s * 24, -66, s * 37, -69); line(INK, 2.2, s * 24, -60, s * 37, -58); }
       if (hurt) {
         for (const e of [-13, 13]) {
           line(INK, 4, e - 5, -79, e + 5, -69); line(INK, 4, e + 5, -79, e - 5, -69);
@@ -245,12 +265,16 @@ function worker(hurt) {
           oval(INK, e + look, -74, 4.8, 6 * blink);
           if (blink === 1) oval('#fff', e + look + 1.5, -76.5, 1.8);
         }
-        if (danger) oval('#a8394b', look, -60, 5, 5.5);
-        else { ctx.beginPath(); ctx.arc(look, -65, 6, 0.15 * Math.PI, 0.85 * Math.PI); ctx.strokeStyle = INK; ctx.lineWidth = 3.2; ctx.lineCap = 'round'; ctx.stroke(); }
+        if (danger) oval('#a8394b', look, -57, 4.5, 5);
+        else for (const s of [-1, 1]) {
+          ctx.beginPath(); ctx.arc(look + s * 4, -62, 4, 0.05 * Math.PI, 0.95 * Math.PI);
+          ctx.strokeStyle = INK; ctx.lineWidth = 2.8; ctx.lineCap = 'round'; ctx.stroke();
+        }
+        oval('#e8606a', look, -66, 4, 3);
       }
     }
     ctx.restore();
-  });
+  }, glow ? GOLD : CREAM);
   ctx.restore();
 }
 
@@ -282,22 +306,34 @@ const KINDS = {
     line('#86a4ff', 4.5, -22, -21, 8, -21);
     toyText('회의', 0, -1, 27, '#fff', null);
   } },
+  coffee: { w: 24, h: 28, draw() {
+    poly('#ffffff', -19, -16, 19, -16, 14, 28, -14, 28);
+    poly('#c9784a', -18, -6, 18, -6, 15.5, 16, -15.5, 16);
+    box('#7a4632', -23, -24, 46, 11, 5); box('#7a4632', -17, -31, 34, 12, 5);
+    if (sticker) return;
+    oval(CREAM, -4, 3, 5); oval(CREAM, 4, 3, 5); poly(CREAM, -8.6, 5, 8.6, 5, 0, 13);
+  } },
 };
-const KIND_NAMES = Object.keys(KINDS);
+const HAZARDS = ['paper', 'phone', 'meeting'];
 
 function drawItem(i) {
-  ctx.save(); ctx.translate(i.x, i.y); ctx.rotate(i.turn);
-  asSticker(KINDS[i.kind].draw);
+  const coffee = i.kind === 'coffee';
+  ctx.save(); ctx.translate(i.x, i.y);
+  if (coffee) { oval('rgba(255,236,150,.3)', 0, 0, 52 + Math.sin(clock * 6) * 4); oval('rgba(255,236,150,.35)', 0, 0, 42); }
+  ctx.rotate(i.turn);
+  asSticker(KINDS[i.kind].draw, coffee ? GOLD : CREAM);
   ctx.restore();
 }
 function spawn() {
+  const coffee = time >= nextCoffee;
+  if (coffee) nextCoffee = time + rand(10, 15);
   // 가끔 주인공을 겨냥해서 가만히 서 있을 수 없게 한다
   let x;
-  if (Math.random() < 0.42) x = px + rand(-22, 22);
+  if (!coffee && Math.random() < 0.42) x = px + rand(-22, 22);
   else do { x = rand(44, W - 44); } while (Math.abs(x - lastX) < 70);
   x = clamp(x, 44, W - 44);
   lastX = x;
-  items.push({ kind: KIND_NAMES[Math.floor(Math.random() * 3)], x0: x, x, y: -50, turn: 0, phase: rand(0, 6.28) });
+  items.push({ kind: coffee ? 'coffee' : HAZARDS[Math.floor(Math.random() * 3)], x0: x, x, y: -50, turn: 0, phase: rand(0, 6.28) });
 }
 function touches(i) {
   const k = KINDS[i.kind];
@@ -315,19 +351,23 @@ function showButton(label, top) {
 function start() {
   time = score = hitTime = 0; record = false;
   items = []; sparks = []; untilNext = 0;
+  boost = 0; nextCoffee = rand(5, 8);
   px = lastPx = lastX = W / 2; lean = 0;
   dragId = null; keys.left = keys.right = false;
   btn.hidden = true; say.textContent = '';
   mode = 'play';
 }
+function burst(x, y) {
+  for (let n = 0; n < 12; n++) {
+    const a = n / 12 * Math.PI * 2, v = rand(90, 210);
+    sparks.push({ x, y: clamp(y, groundY - 100, groundY - 20), vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60, c: n % 2 ? GOLD : CREAM, life: 0.8 });
+  }
+}
 function crash(i) {
   mode = 'hit'; i.hit = true; hitTime = 0; dragId = null;
   record = score > best;
   if (record) { best = score; try { localStorage.setItem('yageun-best', best); } catch (e) {} }
-  for (let n = 0; n < 12; n++) {
-    const a = n / 12 * Math.PI * 2, v = rand(90, 210);
-    sparks.push({ x: (i.x + px) / 2, y: clamp(i.y + 15, groundY - 100, groundY - 20), vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60, c: n % 2 ? '#ffd544' : CREAM });
-  }
+  burst((i.x + px) / 2, i.y + 15);
   if (navigator.vibrate) navigator.vibrate(90);
 }
 function pause() {
@@ -339,6 +379,7 @@ function update(dt) {
   clock += dt;
   if (mode === 'play') {
     time += dt;
+    boost = Math.max(0, boost - dt);
     score = Math.floor(time * 10);
     const speed = 220 + 430 * (1 - Math.exp(-time / 50)) + time;   // 계속 빨라진다
     const dir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
@@ -346,6 +387,7 @@ function update(dt) {
     untilNext -= speed * dt;
     if (untilNext <= 0) { spawn(); untilNext += 220 - 55 * Math.min(1, time / 60); }
     for (const i of items) {
+      if (i.bumped) { i.x += i.vx * dt; i.y += i.vy * dt; i.vy += 900 * dt; i.turn += i.vx * 0.02 * dt; continue; }
       i.y += speed * dt;
       const t = time + i.phase;
       if (i.kind === 'paper') { i.x = clamp(i.x0 + Math.sin(t * 2.6) * 20, 36, W - 36); i.turn = Math.cos(t * 2.6) * 0.3; }
@@ -353,8 +395,14 @@ function update(dt) {
       else i.turn = Math.sin(t * 3) * 0.07;
     }
     items = items.filter(i => i.y < H + 60);
-    const hit = items.find(touches);
-    if (hit) crash(hit);
+    const cup = items.find(i => i.kind === 'coffee' && touches(i));
+    if (cup) { boost = BOOST; items.splice(items.indexOf(cup), 1); burst(cup.x, cup.y); }
+    for (const i of items.filter(i => i.kind !== 'coffee' && !i.bumped && touches(i))) {
+      if (boost <= 0) { crash(i); break; }
+      // 무적일 때는 일거리를 튕겨 낸다
+      i.bumped = true; i.vx = (i.x < px ? -1 : 1) * rand(260, 380); i.vy = -420;
+      burst((i.x + px) / 2, i.y + 15);
+    }
   } else if (mode === 'hit') {
     hitTime += dt;
     if (hitTime > 0.85) {
@@ -370,7 +418,8 @@ function update(dt) {
     if (mode === 'play' || mode === 'ready') step += dt * (8 + Math.min(8, Math.abs(v) / 50));
     lastPx = px;
   }
-  for (const s of sparks) { s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 420 * dt; }
+  for (const s of sparks) { s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 420 * dt; s.life -= dt; }
+  sparks = sparks.filter(s => s.life > 0);
 }
 
 function draw() {
@@ -397,9 +446,7 @@ function draw() {
   const hurt = mode === 'hit' || mode === 'over';
   worker(hurt);
   items.forEach(drawItem);
-  if (mode === 'hit') for (const s of sparks) {
-    ctx.globalAlpha = Math.max(0, 1 - hitTime / 0.8); oval(s.c, s.x, s.y, 6);
-  }
+  for (const s of sparks) { ctx.globalAlpha = clamp(s.life / 0.5, 0, 1); oval(s.c, s.x, s.y, 6); }
   ctx.globalAlpha = 1;
   ctx.restore();
 
